@@ -25,7 +25,7 @@ def build_command(engine: str, model: str, port: int, extra: dict) -> list[str]:
                 "-ngl", str(extra.get("gpu_layers", 99)),  # 99 = put every layer on the Metal GPU
                 "-c", ctx, "-np", parallel]
     if engine == "mlx":
-        return [sys.executable, "-m", "mlx_lm.server", "--model", model,
+        return [sys.executable, str(ROOT / "bench/mlx_server.py"), "--model", model,
                 "--host", "127.0.0.1", "--port", str(port)]
     if engine == "ollama":
         # Ollama runs as its own daemon; we just talk to it. Nothing to launch.
