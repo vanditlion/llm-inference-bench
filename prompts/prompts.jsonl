@@ -1,0 +1,20 @@
+{"id": 0, "prompt": "Explain the difference between a process and a thread in two short paragraphs."}
+{"id": 1, "prompt": "Write a Python function that checks whether a string is a palindrome, with a docstring."}
+{"id": 2, "prompt": "Summarize the causes of the 2008 financial crisis in five bullet points."}
+{"id": 3, "prompt": "What is retrieval-augmented generation and when should a team use it instead of fine-tuning?"}
+{"id": 4, "prompt": "Translate into Spanish: 'The meeting has been moved to Thursday afternoon because the client is traveling.'"}
+{"id": 5, "prompt": "Give three practical tips for reducing the latency of a REST API."}
+{"id": 6, "prompt": "Write a SQL query that returns the top 5 customers by total order value from tables customers(id, name) and orders(id, customer_id, amount)."}
+{"id": 7, "prompt": "Explain gradient descent to a high-school student using an analogy."}
+{"id": 8, "prompt": "Draft a polite two-sentence email declining a meeting invitation."}
+{"id": 9, "prompt": "List the pros and cons of microservices versus a monolith."}
+{"id": 10, "prompt": "A train travels 180 km in 2.5 hours. What is its average speed in km/h? Show your steps."}
+{"id": 11, "prompt": "Describe how a hash map handles collisions."}
+{"id": 12, "prompt": "Write a haiku-style three-line description of a rainy city morning (original)."}
+{"id": 13, "prompt": "What are the main differences between TCP and UDP?"}
+{"id": 14, "prompt": "Explain what quantization does to a neural network and why it makes inference faster."}
+{"id": 15, "prompt": "Give a step-by-step plan to learn Kubernetes in four weeks."}
+{"id": 16, "prompt": "Write a bash one-liner that counts the lines in all .py files in a directory recursively."}
+{"id": 17, "prompt": "Why is the sky blue? Answer in under 100 words."}
+{"id": 18, "prompt": "Compare precision and recall, and say when each matters more."}
+{"id": 19, "prompt": "Write a short product description for a reusable water bottle."}

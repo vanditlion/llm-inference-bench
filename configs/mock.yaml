@@ -1,0 +1,22 @@
+# Self-test: runs the whole pipeline against a fake server. No model download needed.
+defaults:
+  prompts: prompts/prompts.jsonl
+  max_tokens: 128
+  concurrency: [1, 2, 4, 8]
+  requests_per_user: 3
+  min_requests: 6
+
+experiments:
+  - name: mock-fast
+    engine: mock
+    precision: none
+    model: mock
+    port: 8099
+    extra: {tps: 80, ttft: 0.08}
+
+  - name: mock-slow
+    engine: mock
+    precision: none
+    model: mock
+    port: 8098
+    extra: {tps: 30, ttft: 0.2}

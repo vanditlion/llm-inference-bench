@@ -1,0 +1,70 @@
+# Benchmark sweep. Each experiment = one engine + one model file/precision.
+# Start small: run the Qwen2.5-1.5B rows first, then add the 3B/7B rows if your Mac has the RAM.
+#   8 GB RAM  -> stick to 0.5B-1.5B models
+#   16 GB RAM -> up to ~7B at 4-bit, 3B at 8-bit
+#   32 GB+    -> 7-8B at FP16 is fine
+
+defaults:
+  prompts: prompts/prompts.jsonl
+  max_tokens: 256          # output length per request
+  temperature: 0.0         # deterministic, so engines are compared fairly
+  concurrency: [1, 2, 4, 8]
+  requests_per_user: 4     # n_requests = concurrency * this (min 8)
+  min_requests: 8
+  port: 8080
+
+experiments:
+  # ---------- llama.cpp (Metal GPU) ----------
+  - name: llamacpp-f16
+    engine: llamacpp
+    model_family: qwen2.5-1.5b
+    precision: fp16
+    model: models/gguf/qwen2.5-1.5b-instruct-fp16.gguf
+    served_model_name: qwen
+    extra: {parallel: 8}
+
+  - name: llamacpp-q8
+    engine: llamacpp
+    model_family: qwen2.5-1.5b
+    precision: int8
+    model: models/gguf/qwen2.5-1.5b-instruct-q8_0.gguf
+    served_model_name: qwen
+    extra: {parallel: 8}
+
+  - name: llamacpp-q4
+    engine: llamacpp
+    model_family: qwen2.5-1.5b
+    precision: 4bit
+    model: models/gguf/qwen2.5-1.5b-instruct-q4_k_m.gguf
+    served_model_name: qwen
+    extra: {parallel: 8}
+
+  # ---------- Apple MLX ----------
+  - name: mlx-bf16
+    engine: mlx
+    model_family: qwen2.5-1.5b
+    precision: bf16
+    model: mlx-community/Qwen2.5-1.5B-Instruct-bf16
+    port: 8081
+
+  - name: mlx-8bit
+    engine: mlx
+    model_family: qwen2.5-1.5b
+    precision: int8
+    model: mlx-community/Qwen2.5-1.5B-Instruct-8bit
+    port: 8081
+
+  - name: mlx-4bit
+    engine: mlx
+    model_family: qwen2.5-1.5b
+    precision: 4bit
+    model: mlx-community/Qwen2.5-1.5B-Instruct-4bit
+    port: 8081
+
+  # ---------- Harness self-test (no model needed) ----------
+  - name: mock
+    engine: mock
+    precision: none
+    model: mock
+    port: 8099
+    skip: true             # set to false (or use --only mock) to test the harness
