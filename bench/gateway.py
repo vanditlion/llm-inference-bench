@@ -39,9 +39,11 @@ REQUESTS = Counter("llm_requests", "Finished chat requests", LABELS + ["status"]
 ERRORS = Counter("llm_request_errors", "Failed chat requests by reason", LABELS + ["reason"])
 IN_FLIGHT = Gauge("llm_requests_in_flight", "Requests currently in flight", LABELS)
 TTFT = Histogram("llm_time_to_first_token_seconds", "Time to first content token", LABELS,
-                 buckets=(0.01, 0.025, 0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10))
+                 buckets=(0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.1, 0.125, 0.15, 0.2, 0.25, 0.3,
+                          0.4, 0.5, 0.6, 0.75, 1, 1.5, 2, 3, 5, 10))  # dense where measured TTFT lives
 DURATION = Histogram("llm_request_duration_seconds", "End-to-end request latency", LABELS,
-                     buckets=(0.25, 0.5, 1, 1.5, 2, 3, 4, 5, 7.5, 10, 15, 20, 30, 60, 120))
+                     buckets=(0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4, 5,
+                              7.5, 10, 15, 20, 30, 60, 120))
 DECODE_TPS = Histogram("llm_decode_tokens_per_second", "Per-request decode speed", LABELS,
                        buckets=(5, 10, 20, 30, 40, 60, 80, 100, 125, 150, 175, 200, 250, 300))
 OUT_TOKENS = Counter("llm_output_tokens", "Generated tokens", LABELS)

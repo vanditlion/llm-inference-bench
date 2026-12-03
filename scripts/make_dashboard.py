@@ -25,6 +25,9 @@ def add(kind, title, exprs, w, h, unit="short", desc="", x=None, **extra):
          "targets": [target(e, l, chr(65 + i)) for i, (e, l) in enumerate(exprs)],
          "fieldConfig": {"defaults": {"unit": unit, **extra.pop("defaults", {})}, "overrides": []},
          "options": extra.pop("options", {})}
+    if kind == "stat":  # Grafana's default thresholds paint anything >= 80 red; use one neutral color
+        p["fieldConfig"]["defaults"].setdefault(
+            "thresholds", {"mode": "absolute", "steps": [{"color": "blue", "value": None}]})
     if kind == "timeseries":
         p["fieldConfig"]["defaults"].setdefault("custom", {"lineWidth": 2, "fillOpacity": 10})
         p["options"] = {"legend": {"displayMode": "table", "placement": "bottom",
@@ -72,7 +75,7 @@ y += 4
 row("Throughput and latency")
 add("timeseries", "Output tokens/s by engine",
     [(f"sum by (engine, model) (rate(llm_output_tokens_total{{{SEL}}}[{R}]))", "{{engine}} {{model}}")],
-    12, 8, "none", "rate() of the output token counter = live aggregate decode throughput.", x=0)
+    12, 8, "none", "rate() of the output token counter over $__rate_interval (20s). Bursts shorter than that read low.", x=0)
 add("timeseries", "Time to first token (p50 / p95)",
     [(q(0.5, "llm_time_to_first_token_seconds"), "p50 {{engine}} {{model}}"),
      (q(0.95, "llm_time_to_first_token_seconds"), "p95 {{engine}} {{model}}")],
@@ -93,7 +96,7 @@ add("timeseries", "Requests/s by status",
     8, 7, "reqps", x=0)
 add("timeseries", "Errors/s by reason",
     [(f"sum by (engine, reason) (rate(llm_request_errors_total{{{SEL}}}[{R}]))", "{{engine}} {{reason}}")],
-    8, 7, "reqps", "connect = engine unreachable / backlog full; http_5xx = engine error.", x=8)
+    8, 7, "reqps", "connect = engine unreachable / backlog full; http_5xx = engine error. 'No data' = no errors yet.", x=8)
 add("timeseries", "Requests in flight",
     [(f"sum by (engine, model) (llm_requests_in_flight{{{SEL}}})", "{{engine}} {{model}}")],
     8, 7, "none", x=16)
@@ -104,9 +107,11 @@ row("llama.cpp engine internals (llama-server --metrics)")
 add("timeseries", "Slots: processing vs deferred (queue)",
     [("llamacpp:requests_processing", "processing"), ("llamacpp:requests_deferred", "deferred (queued)")],
     8, 7, "none", "deferred > 0 means requests wait for a free slot (-np).", x=0)
-add("timeseries", "Busy slots per decode call",
-    [("llamacpp:n_busy_slots_per_decode", "avg busy slots")], 8, 7, "none",
-    "How many sequences each GPU decode step batches together (continuous batching).", x=8)
+add("timeseries", "Batch size: tokens per decode call",
+    [(f"rate(llamacpp:tokens_predicted_total[{R}]) / rate(llamacpp:n_decode_total[{R}])", "live (tokens / decode call)"),
+     ("llamacpp:n_busy_slots_per_decode", "busy slots, average since server start")], 8, 7, "none",
+    "How many sequences each GPU decode step batches together (continuous batching). "
+    "The live line approaches the user count; n_busy_slots_per_decode is a lifetime average, so it lags.", x=8)
 add("timeseries", "Engine-reported tokens/s",
     [(f"rate(llamacpp:tokens_predicted_total[{R}])", "generated"),
      (f"rate(llamacpp:prompt_tokens_total[{R}])", "prompt (prefill)")], 8, 7, "none",

@@ -52,8 +52,11 @@ python -m bench.quality_report latest     # table + chart + McNemar tests -> res
 ```
 bench/          loadgen.py · servers.py (start/stop engines) · run.py · report.py · mock_server.py
                 mlx_server.py · evals.py (GSM8K/MMLU) · quality_report.py (accuracy x speed)
+                gateway.py (Prometheus metrics proxy) · observe.py (load + metrics cross-check)
 configs/        experiments.yaml (real sweep) · mock.yaml (self-test)
+                prometheus.yml · grafana/ (provisioned datasource + dashboard JSON)
 scripts/        setup_mac.sh · install_llamacpp.py · download_models.py
+                install_observability.sh · run_prometheus.sh · run_grafana.sh · make_dashboard.py
 prompts/        prompts.jsonl (20 mixed prompts: code, reasoning, summarizing, translation)
 engines/        llama.cpp binaries (downloaded, git-ignored)
 models/         GGUF files (downloaded, git-ignored)
@@ -94,11 +97,41 @@ Caveats: one 1.5B model; one accuracy run; llama.cpp Q4_K_M had 8/250 MMLU answe
 
 **Fix along the way:** `mlx_lm.server` uses Python's `ThreadingHTTPServer` with a listen backlog of 5, so bursts of 8 connects were refused (12/1152 MLX requests failed in Week 1). `bench/mlx_server.py` raises it to 64: 0/192 failures after.
 
+## Observability: Prometheus + Grafana
+
+Live metrics for both engines, with no Docker and no Homebrew (official Apple Silicon binaries in `tools/`, git-ignored).
+
+```
+loadgen / any client --> bench/gateway.py :9000 (llama.cpp) / :9001 (MLX) --> engine
+                               |  /metrics                                   | llama-server --metrics
+                               v                                             v
+                         Prometheus :9090 (5 s scrape)  ---------------->  Grafana :3000
+```
+
+MLX serves no metrics at all, so `bench/gateway.py` (an OpenAI-compatible streaming proxy) measures every engine the same way: TTFT and end-to-end latency histograms, per-request decode tok/s, output/prompt token counters, requests in flight, and errors by reason. llama-server's own `/metrics` adds engine internals: slots processing vs deferred (the real queue) and batch size per decode call.
+
+```bash
+bash scripts/install_observability.sh   # once: Prometheus 3.16.0 + Grafana 13.3.2, checksums verified
+bash scripts/run_prometheus.sh          # terminal 1
+bash scripts/run_grafana.sh             # terminal 2 -> http://localhost:3000 (dashboard is the home page)
+python -m bench.observe --only llamacpp-q4 mlx-4bit   # terminal 3: load + cross-check
+```
+
+![Grafana dashboard](docs/grafana-dashboard.png)
+
+**Are the dashboard's numbers right?** `bench.observe` runs each load twice (direct to the engine, then through the gateway) and queries Prometheus for exactly the gateway window (PromQL `@` timestamps). Two runs, Q4 models, 1-8 users ([run 1](results/20261202-164305-observe/crosscheck.csv), [run 2](results/20261202-165651-observe/crosscheck.csv)):
+- **Counts are exact:** 192/192 requests OK, 0 errors. Prometheus request and token totals equal the load generator's on every row, and on llama.cpp also equal the engine's own `tokens_predicted` counter.
+- **Gateway overhead is within noise:** 2-run mean throughput within ±1.1% of direct in 7 of 8 configs (MLX at 8 users -6.7%, driven by one run at 667 vs 765 tok/s); mean TTFT p50 changes by ≤ 2 ms.
+- **Percentiles depend on bucket edges.** With the first buckets, p95 TTFT read 0.048 s when the true value was 0.027 s (llama.cpp, 1 user), and 0.65 s vs 0.48 s (MLX, 2 users). Denser buckets where the measured values actually fall cut that to 0.029 vs 0.027 s and 0.56 vs 0.48 s. Counters are exact; histogram quantiles are estimates.
+- **Same engine story as Week 1:** at 8 users throughput is a tie (llama.cpp 720-746, MLX 667-768 tok/s) but TTFT p50 is 0.05-0.07 s vs 0.25-0.28 s. At 1 user MLX is just as fast (0.02 s), so the gap is how MLX admits new requests under load, not raw speed. llama.cpp never deferred a request: 8 slots for 8 users.
+
+Caveat: `rate()` uses a 20 s window, so a load phase shorter than that reads low on the live tok/s panel (about 380 tok/s peak on the panel vs 745 measured by the client over a ~8 s phase). Totals and `increase()` are unaffected.
+
 ## Roadmap
 
 - [x] Week 1: load generator, engine launcher, sweep runner, charts
 - [x] Week 2: accuracy harness (GSM8K / MMLU slice) per precision, paired with speed
-- [ ] Week 3: Prometheus + Grafana dashboard (Docker, free)
+- [x] Week 3: Prometheus + Grafana dashboard (native binaries, no Docker), metrics validated against the load generator
 - [ ] Week 4: optional vLLM datapoint on a free Kaggle/Colab GPU
 - [ ] Week 5: local Kubernetes (kind) deployment with autoscaling
 - [ ] Week 6: write-up + blog post
