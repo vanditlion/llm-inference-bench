@@ -23,7 +23,8 @@ def build_command(engine: str, model: str, port: int, extra: dict) -> list[str]:
         ctx = str(extra.get("ctx_size", 4096 * int(parallel)))
         return [binary, "-m", model_path, "--port", str(port), "--host", "127.0.0.1",
                 "-ngl", str(extra.get("gpu_layers", 99)),  # 99 = put every layer on the Metal GPU
-                "-c", ctx, "-np", parallel]
+                "-c", ctx, "-np", parallel,
+                "--metrics"]  # expose /metrics for Prometheus (queue depth, KV cache); no speed cost
     if engine == "mlx":
         return [sys.executable, str(ROOT / "bench/mlx_server.py"), "--model", model,
                 "--host", "127.0.0.1", "--port", str(port)]

@@ -1,0 +1,32 @@
+# Prometheus config for the Week 3 observability stack.
+# Run:  bash scripts/run_prometheus.sh   (UI at http://localhost:9090)
+#
+# Ports:
+#   9000  metrics gateway in front of llama.cpp   (python -m bench.gateway --engine llamacpp ...)
+#   9001  metrics gateway in front of MLX         (python -m bench.gateway --engine mlx --port 9001 ...)
+#   9002  metrics gateway in front of the mock server (self-test)
+#   8080  llama-server's own /metrics (needs the --metrics flag): engine-internal queue + KV cache stats
+# A target that isn't running just shows as DOWN; that's fine.
+
+global:
+  scrape_interval: 5s        # benchmark runs last minutes, so sample often
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: gateway
+    static_configs:
+      - targets: ["127.0.0.1:9000"]
+        labels: {backend: llamacpp}
+      - targets: ["127.0.0.1:9001"]
+        labels: {backend: mlx}
+      - targets: ["127.0.0.1:9002"]
+        labels: {backend: mock}     # harness self-test (python -m bench.observe --config configs/mock.yaml ...)
+
+  - job_name: llamacpp
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["127.0.0.1:8080"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
