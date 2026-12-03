@@ -28,6 +28,18 @@ def build_command(engine: str, model: str, port: int, extra: dict) -> list[str]:
     if engine == "mlx":
         return [sys.executable, str(ROOT / "bench/mlx_server.py"), "--model", model,
                 "--host", "127.0.0.1", "--port", str(port)]
+    if engine == "vllm":
+        # vLLM (CUDA). Runs on a free Kaggle T4; pick the GPU with CUDA_VISIBLE_DEVICES.
+        # Default binary = the `vllm` next to this Python, i.e. the same venv.
+        binary = extra.get("binary") or os.environ.get("VLLM_BIN", str(Path(sys.executable).parent / "vllm"))
+        cmd = [binary, "serve", model, "--host", "127.0.0.1", "--port", str(port),
+               "--served-model-name", extra.get("served_model_name", "qwen"),
+               "--dtype", extra.get("dtype", "half"),  # T4 (sm75) has no bf16
+               "--max-model-len", str(extra.get("max_model_len", 4096)),  # = llama.cpp ctx per slot
+               "--gpu-memory-utilization", str(extra.get("gpu_memory_utilization", 0.90))]
+        if extra.get("quantization"):
+            cmd += ["--quantization", extra["quantization"]]
+        return cmd + [str(a) for a in extra.get("args", [])]
     if engine == "ollama":
         # Ollama runs as its own daemon; we just talk to it. Nothing to launch.
         return []
@@ -45,7 +57,8 @@ class EngineServer:
         self.cmd = build_command(engine, model, port, self.extra)
         self.base_url = self.extra.get("base_url", f"http://127.0.0.1:{port}")
         self.log_dir = log_dir or (ROOT / "results/logs")
-        self.startup_timeout_s = startup_timeout_s
+        # vLLM's first start downloads weights + compiles + captures CUDA graphs: allow longer
+        self.startup_timeout_s = float(self.extra.get("startup_timeout_s", startup_timeout_s))
         self.proc: subprocess.Popen | None = None
 
     def __enter__(self) -> "EngineServer":
@@ -84,3 +97,13 @@ class EngineServer:
                 os.killpg(self.proc.pid, signal.SIGKILL)
         if self.cmd:
             self._log.close()
+
+
+def gpu_info() -> list[str]:
+    """NVIDIA GPU name / memory / driver / compute capability, or [] on a Mac."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,driver_version,compute_cap",
+                              "--format=csv,noheader"], capture_output=True, text=True, timeout=10)
+        return [l.strip() for l in out.stdout.splitlines() if l.strip()]
+    except (OSError, subprocess.SubprocessError):
+        return []

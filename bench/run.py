@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import csv
 import json
+import os
 import platform
 import time
 from dataclasses import asdict
@@ -18,7 +19,7 @@ from pathlib import Path
 import yaml
 
 from bench.loadgen import run_load, warmup
-from bench.servers import EngineServer
+from bench.servers import EngineServer, gpu_info
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -42,7 +43,8 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     summary_path = out_dir / "summary.csv"
     raw_path = out_dir / "requests.jsonl"
-    meta = {"run_id": run_id, "machine": platform.platform(), "processor": platform.processor(),
+    meta = {"run_id": run_id, "machine": platform.platform(), "gpus": gpu_info(),
+            "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"), "processor": platform.processor(),
             "config": cfg}
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
     print(f"Results -> {out_dir}")

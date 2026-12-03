@@ -1,0 +1,45 @@
+# Week 4: vLLM on a free Kaggle GPU (1x Tesla T4 16 GB, compute capability 7.5).
+# Same prompts, max_tokens, temperature and concurrency levels as configs/experiments.yaml,
+# so these rows line up with the llama.cpp / MLX rows from the Mac.
+# Run inside the Kaggle notebook (client and server both on localhost, like on the Mac):
+#   bash scripts/kaggle_setup.sh
+#   CUDA_VISIBLE_DEVICES=0 /tmp/venv/bin/python -m bench.run --config configs/vllm_kaggle.yaml
+# Notes:
+#   - T4 has no bf16, so the 16-bit row is FP16 (--dtype half).
+#   - Quantized rows use Qwen's official GPTQ / AWQ checkpoints, not GGUF Q4_K_M or MLX 4-bit:
+#     different methods, so compare them on accuracy (bench.evals), not just on the bit count.
+#   - vLLM leaves automatic prefix caching on by default; we keep engine defaults, as on the Mac.
+
+defaults:
+  prompts: prompts/prompts.jsonl
+  max_tokens: 256
+  temperature: 0.0
+  concurrency: [1, 2, 4, 8]
+  requests_per_user: 4
+  min_requests: 8
+  port: 8000
+
+experiments:
+  - name: vllm-fp16
+    engine: vllm
+    model_family: qwen2.5-1.5b
+    precision: fp16
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    served_model_name: qwen
+    extra: {startup_timeout_s: 900}
+
+  - name: vllm-int8
+    engine: vllm
+    model_family: qwen2.5-1.5b
+    precision: int8
+    model: Qwen/Qwen2.5-1.5B-Instruct-GPTQ-Int8
+    served_model_name: qwen
+    extra: {startup_timeout_s: 900}
+
+  - name: vllm-4bit
+    engine: vllm
+    model_family: qwen2.5-1.5b
+    precision: 4bit
+    model: Qwen/Qwen2.5-1.5B-Instruct-AWQ
+    served_model_name: qwen
+    extra: {startup_timeout_s: 900}
