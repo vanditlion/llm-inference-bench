@@ -18,6 +18,11 @@ defaults:
   requests_per_user: 4
   min_requests: 8
   port: 8000
+  # Passively cooled T4 + 70 W power cap: a hot card clocks lower (Week 4 diagnosis:
+  # 53 -> 81 C, SM clock 1110 -> ~800 MHz, reason 0x4 = power cap). Start every experiment
+  # equally cool so the order of experiments can't bias the results.
+  cooldown_gpu_temp_c: 55
+  cooldown_max_wait_s: 600
 
 experiments:
   - name: vllm-fp16

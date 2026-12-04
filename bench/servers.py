@@ -107,3 +107,34 @@ def gpu_info() -> list[str]:
         return [l.strip() for l in out.stdout.splitlines() if l.strip()]
     except (OSError, subprocess.SubprocessError):
         return []
+
+
+def gpu_temp_c(index: int = 0) -> int | None:
+    """Current temperature of one NVIDIA GPU, or None when there is no nvidia-smi (Mac)."""
+    try:
+        out = subprocess.run(["nvidia-smi", "-i", str(index), "--query-gpu=temperature.gpu",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10)
+        return int(out.stdout.strip())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def first_visible_gpu() -> int:
+    return int((os.environ.get("CUDA_VISIBLE_DEVICES") or "0").split(",")[0])
+
+
+def cool_down(target_c: float, max_wait_s: float = 600) -> int | None:
+    """Wait until the GPU is at or below target_c, so every experiment starts equally cool.
+
+    A passively cooled T4 runs into its 70 W power cap; when it is hot, leakage power rises
+    and the cap forces lower clocks, so back-to-back experiments got slower (Week 4).
+    """
+    gpu = first_visible_gpu()
+    t0 = time.time()
+    temp = gpu_temp_c(gpu)
+    while temp is not None and temp > target_c and time.time() - t0 < max_wait_s:
+        time.sleep(5)
+        temp = gpu_temp_c(gpu)
+    if temp is not None:
+        print(f"  GPU {gpu} at {temp} C after {time.time() - t0:.0f}s cool-down (target {target_c} C)")
+    return temp
