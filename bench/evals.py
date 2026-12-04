@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import csv
 import json
+import os
 import math
 import platform
 import re
@@ -25,7 +26,7 @@ import pandas as pd
 import yaml
 from huggingface_hub import hf_hub_download
 
-from bench.servers import EngineServer
+from bench.servers import EngineServer, gpu_info
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -163,7 +164,8 @@ def main() -> None:
     run_id = time.strftime("%Y%m%d-%H%M%S") + "-evals"
     out_dir = ROOT / "results" / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
-    meta = {"run_id": run_id, "machine": platform.platform(), "args": vars(args),
+    meta = {"run_id": run_id, "machine": platform.platform(), "gpus": gpu_info(),
+            "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"), "args": vars(args),
             "mmlu_subjects": MMLU_SUBJECTS, "temperature": 0.0}
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
     print(f"Results -> {out_dir}")

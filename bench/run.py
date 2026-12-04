@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import csv
 import json
+import os
 import platform
 import time
 from dataclasses import asdict
@@ -18,7 +19,7 @@ from pathlib import Path
 import yaml
 
 from bench.loadgen import run_load, warmup
-from bench.servers import EngineServer
+from bench.servers import EngineServer, cool_down, first_visible_gpu, gpu_info, gpu_temp_c
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -42,7 +43,8 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     summary_path = out_dir / "summary.csv"
     raw_path = out_dir / "requests.jsonl"
-    meta = {"run_id": run_id, "machine": platform.platform(), "processor": platform.processor(),
+    meta = {"run_id": run_id, "machine": platform.platform(), "gpus": gpu_info(),
+            "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"), "processor": platform.processor(),
             "config": cfg}
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
     print(f"Results -> {out_dir}")
@@ -56,11 +58,14 @@ def main() -> None:
                 continue
             print(f"\n=== {exp['name']} ({exp['engine']} / {exp['precision']}) ===")
             port = exp.get("port", defaults.get("port", 8080))
+            if defaults.get("cooldown_gpu_temp_c") is not None:
+                cool_down(defaults["cooldown_gpu_temp_c"], defaults.get("cooldown_max_wait_s", 600))
             try:
                 with EngineServer(exp["engine"], exp["model"], port, exp.get("extra", {})) as srv:
                     served_name = exp.get("served_model_name", exp["model"])
                     asyncio.run(warmup(srv.base_url, served_name))
                     for conc in exp.get("concurrency", defaults.get("concurrency", [1, 4, 8])):
+                        temp = gpu_temp_c(first_visible_gpu())
                         n_req = max(conc * defaults.get("requests_per_user", 4),
                                     defaults.get("min_requests", 8))
                         s = asyncio.run(run_load(
@@ -69,7 +74,8 @@ def main() -> None:
                             temperature=defaults.get("temperature", 0.0)))
                         row = {"experiment": exp["name"], "engine": exp["engine"],
                                "model_family": exp.get("model_family", ""),
-                               "precision": exp["precision"], **s.to_row()}
+                               "precision": exp["precision"], **s.to_row(),
+                               "gpu_temp_c_start": temp}
                         if writer is None:
                             writer = csv.DictWriter(sf, fieldnames=list(row.keys()))
                             writer.writeheader()
