@@ -1,0 +1,7 @@
+experiment,engine,precision,task,n,correct,accuracy,ci95_low,ci95_high,n_unparsed,n_errors,wall_s
+vllm-fp16,vllm,fp16,gsm8k,250,174,0.696,0.6364,0.7497,0,0,138.9
+vllm-fp16,vllm,fp16,mmlu,250,152,0.608,0.5463,0.6664,9,0,8.0
+vllm-int8,vllm,int8,gsm8k,250,178,0.712,0.653,0.7646,0,0,94.7
+vllm-int8,vllm,int8,mmlu,250,153,0.612,0.5503,0.6703,9,0,8.8
+vllm-4bit,vllm,4bit,gsm8k,250,170,0.68,0.6198,0.7347,0,0,78.6
+vllm-4bit,vllm,4bit,mmlu,250,153,0.612,0.5503,0.6703,0,0,7.5

@@ -31,8 +31,13 @@ PAIRS = [
     ("mlx-bf16", "mlx-8bit"), ("mlx-bf16", "mlx-4bit"),
     ("llamacpp-f16", "mlx-bf16"), ("llamacpp-q4", "mlx-4bit"),
     ("vllm-fp16", "vllm-int8"), ("vllm-fp16", "vllm-4bit"),
-    ("llamacpp-f16", "vllm-fp16"), ("llamacpp-q4", "vllm-4bit"), ("mlx-4bit", "vllm-4bit"),
+    ("llamacpp-f16", "vllm-fp16"), ("mlx-bf16", "vllm-fp16"),
+    ("llamacpp-q4", "vllm-4bit"), ("mlx-4bit", "vllm-4bit"),
 ]
+
+
+# Legend labels name the hardware too, since the vLLM rows ran on a different machine.
+LABELS = {"llamacpp": "llama.cpp (M5 Pro)", "mlx": "MLX (M5 Pro)", "vllm": "vLLM (T4, Kaggle)"}
 
 
 def is_speed_run(p: Path) -> bool:
@@ -109,7 +114,7 @@ def main() -> None:
         acc_ = g["accuracy_gsm8k"] * 100
         err = [acc_ - g["ci95_low_gsm8k"] * 100, g["ci95_high_gsm8k"] * 100 - acc_]
         ax.errorbar(g["tok_s_1user"], acc_, yerr=err, fmt="o", capsize=4, markersize=7,
-                    label=engine)
+                    label=LABELS.get(engine, engine))
         for _, r in g.iterrows():
             ax.annotate(r["precision"], (r["tok_s_1user"], r["accuracy_gsm8k"] * 100),
                         textcoords="offset points", xytext=(8, -4), fontsize=9)
