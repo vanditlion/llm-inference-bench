@@ -1,0 +1,51 @@
+# Week 5: single-node k3s cluster in a Lima VM (Apple Virtualization.framework, arm64 Ubuntu LTS).
+# Based on Lima's template:k3s, with three changes:
+#   1. k3s version pinned (the template installs whatever is "stable" today)
+#   2. the GGUF models folder mounted read-only, so pods can load it via hostPath (no copy, no image build)
+#   3. VM sized for 4 llama.cpp pods x 2 CPUs plus the control plane and Prometheus
+#
+# Start:  limactl start --name k3s --tty=false configs/k8s/lima-k3s.yaml
+# Use:    export KUBECONFIG="$(limactl list k3s --format '{{.Dir}}')/copied-from-guest/kubeconfig.yaml"
+minimumLimaVersion: 2.0.0
+
+base: template:_images/ubuntu-lts
+
+cpus: 10
+memory: "12GiB"
+disk: "40GiB"
+
+mounts:
+- location: "~/projects/llm-inference-bench/models/gguf"
+  mountPoint: "/models"
+  writable: false
+
+# containerd is managed by k3s, not by Lima.
+containerd:
+  system: false
+  user: false
+
+provision:
+- mode: system
+  script: |
+    #!/bin/sh
+    if [ ! -d /var/lib/rancher/k3s ]; then
+      curl -sfL https://get.k3s.io | \
+        INSTALL_K3S_VERSION="v1.37.3+k3s1" \
+        INSTALL_K3S_EXEC="server --write-kubeconfig-mode 644 --disable traefik" sh -
+    fi
+
+probes:
+- script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    if ! timeout 30s bash -c "until test -f /etc/rancher/k3s/k3s.yaml; do sleep 3; done"; then
+      echo >&2 "k3s is not running yet"
+      exit 1
+    fi
+  hint: |
+    Run "limactl shell k3s sudo journalctl -u k3s" to check the log.
+
+copyToHost:
+- guest: "/etc/rancher/k3s/k3s.yaml"
+  host: "{{.Dir}}/copied-from-guest/kubeconfig.yaml"
+  deleteOnStop: true
