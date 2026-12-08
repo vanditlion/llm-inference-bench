@@ -1,0 +1,215 @@
+# Week 5 · Step 5: the custom-metrics pipeline the HPA needs.
+#   llama.cpp pods (/metrics)  ->  Prometheus (scrapes every 5 s, discovers pods via the k8s API)
+#   ->  prometheus-adapter (serves custom.metrics.k8s.io)  ->  HPA controller
+# Metric exposed per pod: llamacpp_requests_in_flight = requests_processing + requests_deferred
+# (requests running in a slot + requests queued waiting for one), averaged over 20 s.
+#
+# Apply:  kubectl apply -f configs/k8s/monitoring.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+---
+# ---------------- Prometheus ----------------
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: prometheus, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: prometheus-pod-discovery}
+rules:
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: prometheus-pod-discovery}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: prometheus-pod-discovery}
+subjects:
+- {kind: ServiceAccount, name: prometheus, namespace: monitoring}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: prometheus-config, namespace: monitoring}
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 5s
+      evaluation_interval: 5s
+    scrape_configs:
+    - job_name: llamacpp
+      kubernetes_sd_configs:
+      - role: pod
+        namespaces: {names: [llm]}
+      relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: llamacpp
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_container_port_name]
+        regex: http
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: prometheus, namespace: monitoring, labels: {app: prometheus}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: prometheus}}
+  template:
+    metadata: {labels: {app: prometheus}}
+    spec:
+      serviceAccountName: prometheus
+      containers:
+      - name: prometheus
+        image: quay.io/prometheus/prometheus:v3.16.0   # same version as the Mac binary from Week 3
+        args:
+        - --config.file=/etc/prometheus/prometheus.yml
+        - --storage.tsdb.path=/prometheus
+        - --storage.tsdb.retention.time=2d
+        ports: [{name: http, containerPort: 9090}]
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}
+          limits:   {memory: 512Mi}
+        readinessProbe:
+          httpGet: {path: /-/ready, port: http}
+        volumeMounts:
+        - {name: config, mountPath: /etc/prometheus}
+        - {name: data, mountPath: /prometheus}
+      volumes:
+      - name: config
+        configMap: {name: prometheus-config}
+      - name: data
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: prometheus, namespace: monitoring}
+spec:
+  type: LoadBalancer        # reachable from the Mac at localhost:9091 (9090 is the Week 3 Mac Prometheus)
+  selector: {app: prometheus}
+  ports:
+  - {name: http, port: 9091, targetPort: http}
+---
+# ---------------- prometheus-adapter ----------------
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: prometheus-adapter, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: prometheus-adapter:system:auth-delegator}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:auth-delegator}
+subjects:
+- {kind: ServiceAccount, name: prometheus-adapter, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: prometheus-adapter-auth-reader, namespace: kube-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: extension-apiserver-authentication-reader}
+subjects:
+- {kind: ServiceAccount, name: prometheus-adapter, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: prometheus-adapter-resource-reader}
+rules:
+- apiGroups: [""]
+  resources: [namespaces, pods, services, nodes, configmaps]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: prometheus-adapter-resource-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: prometheus-adapter-resource-reader}
+subjects:
+- {kind: ServiceAccount, name: prometheus-adapter, namespace: monitoring}
+---
+# Let the HPA controller read custom metrics
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: custom-metrics-reader}
+rules:
+- apiGroups: [custom.metrics.k8s.io]
+  resources: ["*"]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: hpa-controller-custom-metrics}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: custom-metrics-reader}
+subjects:
+- {kind: ServiceAccount, name: horizontal-pod-autoscaler, namespace: kube-system}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: prometheus-adapter-config, namespace: monitoring}
+data:
+  config.yaml: |
+    rules:
+    - seriesQuery: 'llamacpp:requests_processing{namespace!="",pod!=""}'
+      resources:
+        overrides:
+          namespace: {resource: namespace}
+          pod: {resource: pod}
+      name:
+        as: llamacpp_requests_in_flight
+      metricsQuery: >-
+        sum(avg_over_time(llamacpp:requests_processing{<<.LabelMatchers>>}[20s])
+          + avg_over_time(llamacpp:requests_deferred{<<.LabelMatchers>>}[20s])) by (<<.GroupBy>>)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: prometheus-adapter, namespace: monitoring, labels: {app: prometheus-adapter}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: prometheus-adapter}}
+  template:
+    metadata: {labels: {app: prometheus-adapter}}
+    spec:
+      serviceAccountName: prometheus-adapter
+      containers:
+      - name: adapter
+        image: registry.k8s.io/prometheus-adapter/prometheus-adapter:v0.12.0
+        args:
+        - --prometheus-url=http://prometheus.monitoring.svc:9091
+        - --config=/etc/adapter/config.yaml
+        - --metrics-relist-interval=30s
+        - --secure-port=6443
+        - --cert-dir=/tmp/cert
+        ports: [{name: https, containerPort: 6443}]
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits:   {memory: 256Mi}
+        volumeMounts:
+        - {name: config, mountPath: /etc/adapter}
+        - {name: tmp, mountPath: /tmp}
+      volumes:
+      - name: config
+        configMap: {name: prometheus-adapter-config}
+      - name: tmp
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: prometheus-adapter, namespace: monitoring}
+spec:
+  selector: {app: prometheus-adapter}
+  ports:
+  - {name: https, port: 443, targetPort: https}
+---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata: {name: v1beta1.custom.metrics.k8s.io}
+spec:
+  group: custom.metrics.k8s.io
+  version: v1beta1
+  service: {name: prometheus-adapter, namespace: monitoring}
+  insecureSkipTLSVerify: true    # self-signed cert, local single-node cluster only
+  groupPriorityMinimum: 100
+  versionPriority: 100
