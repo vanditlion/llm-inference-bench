@@ -1,0 +1,46 @@
+{
+  "run_id": "20261207-175107",
+  "machine": "macOS-27.0.1-arm64-arm-64bit",
+  "gpus": [],
+  "cuda_visible_devices": null,
+  "processor": "arm",
+  "config": {
+    "defaults": {
+      "prompts": "prompts/prompts.jsonl",
+      "max_tokens": 256,
+      "temperature": 0.0,
+      "concurrency": [
+        1,
+        2,
+        4,
+        8
+      ],
+      "requests_per_user": 4,
+      "min_requests": 8
+    },
+    "experiments": [
+      {
+        "name": "k8s-cpu-1pod",
+        "engine": "external",
+        "model_family": "qwen2.5-1.5b",
+        "precision": "4bit",
+        "model": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        "served_model_name": "qwen",
+        "extra": {
+          "base_url": "http://127.0.0.1:8080"
+        }
+      },
+      {
+        "name": "k8s-cpu-4pods",
+        "engine": "external",
+        "model_family": "qwen2.5-1.5b",
+        "precision": "4bit",
+        "model": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        "served_model_name": "qwen",
+        "extra": {
+          "base_url": "http://127.0.0.1:8080"
+        }
+      }
+    ]
+  }
+}
