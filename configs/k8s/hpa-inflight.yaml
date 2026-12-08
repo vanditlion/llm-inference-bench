@@ -1,0 +1,32 @@
+# Week 5 · Step 6: autoscale llama.cpp on in-flight requests per pod (custom metric from Step 5).
+#
+# Target: 1 in-flight request per pod on average. One pod is CPU-bound (Step 4): a 2nd concurrent request
+# halves both requests' speed and a 3rd one queues, so "1 per pod" means "add a pod before users share one".
+#   desired = ceil(sum of in-flight over pods / 1), clamped to [1, 4]
+# Max 4: the VM has 10 vCPUs and each pod takes 2.
+#
+# Apply:  kubectl apply -f configs/k8s/hpa-inflight.yaml
+# Watch:  kubectl -n llm get hpa -w
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: llamacpp
+  namespace: llm
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: llamacpp}
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+  - type: Pods
+    pods:
+      metric: {name: llamacpp_requests_in_flight}
+      target: {type: AverageValue, averageValue: "1"}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0     # react to the first high reading
+      policies:
+      - {type: Pods, value: 4, periodSeconds: 15}
+    scaleDown:
+      stabilizationWindowSeconds: 60    # default is 300 s; shortened so a run fits in ~10 min
+      policies:
+      - {type: Pods, value: 1, periodSeconds: 15}
