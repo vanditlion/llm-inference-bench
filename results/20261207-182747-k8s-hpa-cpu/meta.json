@@ -1,0 +1,31 @@
+{
+  "label": "hpa-cpu",
+  "profile": [
+    [
+      1,
+      60.0
+    ],
+    [
+      2,
+      60.0
+    ],
+    [
+      4,
+      90.0
+    ],
+    [
+      8,
+      120.0
+    ],
+    [
+      0,
+      120.0
+    ]
+  ],
+  "base_url": "http://127.0.0.1:8080",
+  "prom": "http://127.0.0.1:9091",
+  "namespace": "llm",
+  "deploy": "llamacpp",
+  "hpa": "llamacpp",
+  "max_tokens": 256
+}

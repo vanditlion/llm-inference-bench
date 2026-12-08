@@ -1,0 +1,28 @@
+# Week 5 · Step 7: contrast run. Same HPA, but scaling on CPU utilization (the default HPA signal)
+# instead of in-flight requests. Utilization = pod CPU usage / CPU request (2 cores), from metrics-server.
+# 70% is a common default target. Everything else (min/max, behavior) matches hpa-inflight.yaml.
+#
+# Apply (replaces the in-flight HPA, same name):  kubectl apply -f configs/k8s/hpa-cpu.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: llamacpp
+  namespace: llm
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: llamacpp}
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target: {type: Utilization, averageUtilization: 70}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+      - {type: Pods, value: 4, periodSeconds: 15}
+    scaleDown:
+      stabilizationWindowSeconds: 60
+      policies:
+      - {type: Pods, value: 1, periodSeconds: 15}

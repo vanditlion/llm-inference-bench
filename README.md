@@ -163,11 +163,63 @@ What the numbers say:
 
 Caveats: engine, hardware and quantization method all differ between the T4 and Mac rows, so this is a datapoint, not an engine verdict. Kaggle runs on shared cloud hosts. One 1.5B model, one accuracy run per engine.
 
+## Kubernetes + autoscaling (local k3s)
+
+llama.cpp served from a single-node **k3s v1.37.3** cluster in a **Lima 2.3.1** VM (Apple Virtualization.framework, 10 vCPU / 12 GiB), with a HorizontalPodAutoscaler that scales on **in-flight requests per pod**. No Docker, no Homebrew, no sudo: Lima and kubectl are checksum-verified binaries in `tools/`. Lima's k3s template replaced the planned kind, which would have needed Docker or Podman on top of a VM.
+
+```
+loadgen (Mac) --> localhost:8080 --Lima port forward--> Service (LoadBalancer) --> llama.cpp pods (1-4)
+                                                                                     | /metrics
+HPA <-- custom.metrics.k8s.io <-- prometheus-adapter <-- Prometheus (5 s scrape) <---+
+```
+
+**Honest about the hardware:** Metal is not reachable from a Linux VM, so pods run **CPU** llama.cpp (2 cores and 2 slots each) on the same Qwen2.5-1.5B Q4_K_M, mounted read-only from the Mac. A single pod does ~60 tok/s versus ~199 on Metal. Every number below compares cluster runs only with other cluster runs. There is no official llama.cpp image for the pinned b12909, so the pods use `ghcr.io/ggml-org/llama.cpp:server-b12921` (closest arm64 build).
+
+```bash
+bash scripts/install_k8s.sh                                     # once: Lima 2.3.1 + kubectl 1.37.3 into tools/
+export PATH="$PWD/tools/lima/bin:$PWD/tools/bin:$PATH"
+limactl start --name k3s --tty=false configs/k8s/lima-k3s.yaml  # ~1.5 min; k3s pinned, models/gguf mounted at /models
+export KUBECONFIG="$HOME/.lima/k3s/copied-from-guest/kubeconfig.yaml"
+kubectl apply -f configs/k8s/llamacpp.yaml      # Deployment + Service (readiness probe on /health)
+kubectl apply -f configs/k8s/monitoring.yaml    # Prometheus (localhost:9091) + prometheus-adapter
+kubectl apply -f configs/k8s/hpa-inflight.yaml  # HPA: 1-4 pods, target 1 in-flight request per pod
+python -m bench.k8s_load --label hpa-inflight --hpa llamacpp    # step load 1 -> 2 -> 4 -> 8 users -> idle
+```
+
+**Fixed replicas first** (`bench.run`, [1 pod](results/20261207-174755/summary.csv), [4 pods](results/20261207-175107/summary.csv)): one pod is CPU-bound at ~60 tok/s whatever the load, so a 3rd user queues and TTFT p50 goes from 0.15 s to 5.8 s (4 users) and 15.7 s (8 users). 4 pods reach only **2.1x** (124 tok/s at 8 users), for two measured reasons:
+- **Hardware, ~2.9x ceiling:** one request sent straight to each pod decodes at 63 tok/s with 1 pod busy, 58 with 2 and 46 with 4. The M5 Pro has 6 top-tier cores, so 4 pods x 2 threads plus system work spill onto slower cores and share memory bandwidth.
+- **Load balancing, the rest:** a Service balances per TCP connection, and the harness reuses keep-alive connections, so some pods got 2 users while others idled (tokens per pod 3594 / 3363 / 2376 / 1762). Even fresh connections land unevenly: 6 requests split 3 / 2 / 1 / 0 over 4 pods.
+
+**Autoscaling under a step load** (`bench.k8s_load`: 1, 2, 4, 8 users for 60/60/90/120 s, then 120 s idle; a new connection per request; cluster sampled every 2 s). Same load for all four configurations, single run each, **0 failed requests in every run**:
+
+| users | HPA on in-flight | HPA on CPU (70%) | fixed 1 pod | fixed 4 pods |
+|---|---|---|---|---|
+| 1 | 0.10 s · 1 pod | 0.14 s · 1→2 pods | 0.13 s | 0.16 s |
+| 2 | 0.19 s · 1→3 | 0.18 s · 2 | 0.18 s | 0.20 s |
+| 4 | 0.21 s · 3→4 | 0.23 s · 2→3 | 8.31 s | 0.21 s |
+| 8 | 1.10 s · 4 | 1.33 s · 3→4 | 18.47 s | 0.79 s |
+| TTFT p95, 4 users | 5.39 s | 7.88 s | 8.88 s | 3.07 s |
+| pod-seconds (cost) | 1350 | 1272 | 442 | 1760 |
+
+TTFT p50 per phase, with ready pods at the start and end of the phase. Per-phase files: [in-flight](results/20261207-180140-k8s-hpa-inflight/phases.csv), [CPU](results/20261207-182747-k8s-hpa-cpu/phases.csv), [1 pod](results/20261207-180939-k8s-fixed-1pod/phases.csv), [4 pods](results/20261207-181746-k8s-fixed-4pods/phases.csv).
+
+![replicas and TTFT over time](docs/k8s-hpa-timeline.png)
+
+What the numbers say:
+- **The in-flight HPA gets always-on latency for less:** TTFT p50 equal to fixed 4 pods up to 4 users (0.21 s vs 0.21 s) with **23% fewer pod-seconds**, and 1.10 s vs 18.47 s for one pod at 8 users. The saving grows with real idle time.
+- **Scale-up takes ~18.6 s, and the pod is only ~2 s of it.** The image is cached and the model is mmap'd from the host mount, so a new pod is Ready in about 2 s. The rest is the metric path: 5 s scrape, 20 s averaging window in the adapter, adapter relist, and the 15 s HPA sync. Faster reaction means a shorter metric path, not a faster pod.
+- **Scale-down works as configured:** load stopped at t=330 s, first pod removed at 405 s (the 60 s stabilization window plus sync), back to 1 pod at 437 s.
+- **CPU is the wrong signal for this server.** One request already drives a pod to 93% CPU, so the CPU HPA added a pod for a single user. And it cannot see a queue: 1 running request and 1 running plus 3 waiting both read ~100%. At 4 users the average across pods sat at 47-70%, so it took 42 s to add a 3rd pod and never reached 4 in that phase. Some pod was queueing (> 2 in flight) in 22 of 44 samples, against 14 of 44 for in-flight and 7 of 44 for fixed 4, hence the worse p95 (7.9 vs 5.4 s). Its lower pod-seconds come from being under-provisioned, not from efficiency.
+- **The in-flight HPA overscaled once:** 3 pods for 2 users. The 20 s average lagged the load (1.21 per pod on 2 pods) and the HPA rounds up (2 x 1.21 = 2.4 → 3). A shorter window or a target of ~1.3 would fix it; left as measured.
+- **At 8 users everything queues,** even fixed 4 pods (some pod > 2 in flight in 57 of 59 samples): 8 slots in total, but per-connection routing does not fill them evenly. A request-level balancer (least-outstanding-requests) is the fix, and the next thing to try.
+
+Caveats: single runs; a 1.5B model on CPU in a laptop VM; one node, so "scaling" shares the same 10 vCPUs (that is the 2.9x ceiling above). The per-phase throughput counts only tokens generated inside each phase window; TTFT/latency use the requests that started in the phase.
+
 ## Roadmap
 
 - [x] Week 1: load generator, engine launcher, sweep runner, charts
 - [x] Week 2: accuracy harness (GSM8K / MMLU slice) per precision, paired with speed
 - [x] Week 3: Prometheus + Grafana dashboard (native binaries, no Docker), metrics validated against the load generator
 - [x] Week 4: vLLM on a free Kaggle T4: speed + accuracy with the same harness, thermal bias found and fixed
-- [ ] Week 5: local Kubernetes (kind) deployment with autoscaling
+- [x] Week 5: local Kubernetes (k3s in a Lima VM) with an HPA on in-flight requests, vs CPU HPA and fixed replicas
 - [ ] Week 6: write-up + blog post
