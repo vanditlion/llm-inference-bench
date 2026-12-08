@@ -64,7 +64,11 @@ def sample(ns: str, deploy: str, hpa: str | None, prom: str, client: httpx.Clien
         h = kubectl_json("-n", ns, "get", "hpa", hpa) or {}
         st = h.get("status", {})
         row["hpa_desired"] = st.get("desiredReplicas")
-        cur = (st.get("currentMetrics") or [{}])[0].get("pods", {}).get("current", {}).get("averageValue")
+        m = (st.get("currentMetrics") or [{}])[0]
+        if "resource" in m:  # CPU HPA: utilization in % of the CPU request
+            cur = m["resource"].get("current", {}).get("averageUtilization")
+        else:                # custom metric HPA: average in-flight per pod
+            cur = m.get("pods", {}).get("current", {}).get("averageValue")
         row["hpa_metric"] = cur
     per_pod = prom_vector(client, prom, f'llamacpp:requests_processing{{namespace="{ns}"}}'
                                         f' + llamacpp:requests_deferred{{namespace="{ns}"}}')
@@ -99,27 +103,27 @@ async def main_async(args) -> None:
     limits = httpx.Limits(max_connections=64, max_keepalive_connections=0)  # new connection per request
     async with httpx.AsyncClient(timeout=600, limits=limits) as client:
 
-        async def user(end_t: float, users: int) -> None:
+        async def user(end_t: float, users: int, phase: int) -> None:
             while time.perf_counter() < end_t:
                 pid = rng.randrange(len(prompts))
                 start = time.perf_counter() - t0
                 r = await one_request(client, args.base_url, "qwen", prompts[pid], pid, users,
                                       args.max_tokens, 0.0)
-                records.append({"t_start_s": round(start, 2), "phase_users": users, "ok": r.ok,
+                records.append({"t_start_s": round(start, 2), "phase": phase, "phase_users": users, "ok": r.ok,
                                 "ttft_s": r.ttft_s, "latency_s": r.latency_s,
                                 "output_tokens": r.output_tokens, "decode_tps": r.decode_tps,
                                 "error": r.error})
 
         samp = asyncio.create_task(sampler())
         phase_bounds, all_tasks = [], []
-        for users, dur in profile:
+        for phase, (users, dur) in enumerate(profile):
             phase_users["n"] = users
             p_start = time.perf_counter()
             end_t = p_start + dur
             print(f"  t={p_start - t0:6.0f}s  phase: {users} users for {dur:.0f}s")
-            all_tasks += [asyncio.create_task(user(end_t, users)) for _ in range(users)]
+            all_tasks += [asyncio.create_task(user(end_t, users, phase)) for _ in range(users)]
             await asyncio.sleep(max(0.0, end_t - time.perf_counter()))
-            phase_bounds.append((users, p_start - t0, end_t - t0))
+            phase_bounds.append([users, p_start - t0, end_t - t0])
             # no waiting here: a request still running at a phase boundary finishes during the next phase
         await asyncio.gather(*all_tasks)
         done.set()
@@ -132,20 +136,54 @@ async def main_async(args) -> None:
         w = csv.DictWriter(f, fieldnames=list(timeline[0].keys()))
         w.writeheader()
         w.writerows(timeline)
+    (out / "phase_bounds.json").write_text(json.dumps(phase_bounds))
+    summarize(out)
 
-    # Per phase: requests that STARTED in the phase. Throughput = their tokens / phase duration.
+
+def tokens_in_window(records: list[dict], a: float, b: float) -> float:
+    """Output tokens generated between t=a and t=b, from ALL requests (incl. ones that started earlier).
+    Each request's tokens are spread evenly over its decode interval [start + TTFT, start + latency]."""
+    total = 0.0
+    for r in records:
+        if not r["ok"]:
+            continue
+        s, e = r["t_start_s"] + r["ttft_s"], r["t_start_s"] + r["latency_s"]
+        overlap = max(0.0, min(e, b) - max(s, a))
+        total += r["output_tokens"] * (overlap / (e - s) if e > s else float(a <= s < b))
+    return total
+
+
+def summarize(out: Path) -> None:
+    """Per-phase table from the files a run wrote (also usable on an old run: --summarize DIR)."""
+    records = [json.loads(l) for l in open(out / "requests.jsonl")]
+    timeline = [{k: (float(v) if v not in ("", None) and k in ("t_s", "ready_replicas") else v)
+                 for k, v in row.items()} for row in csv.DictReader(open(out / "timeline.csv"))]
+    profile = json.loads((out / "meta.json").read_text())["profile"]
+    if (out / "phase_bounds.json").exists():
+        phase_bounds = json.loads((out / "phase_bounds.json").read_text())
+    else:  # runs before phase_bounds.json: rebuild bounds from the planned durations
+        phase_bounds, t = [], 0.0
+        for users, dur in profile:
+            phase_bounds.append([users, t, t + dur])
+            t += dur
+    for r in records:  # runs before the "phase" field: users per phase are unique in the default profile
+        if "phase" not in r:
+            r["phase"] = [u for u, _ in profile].index(r["phase_users"])
+
+    # Per phase: latency stats over requests that STARTED in the phase;
+    # throughput = tokens generated inside the phase window / phase duration.
     rows = []
     for i, (users, a, b) in enumerate(phase_bounds):
-        rs = [r for r in records if a <= r["t_start_s"] < b]
+        rs = [r for r in records if r["phase"] == i]
         ok = [r for r in rs if r["ok"]]
         tl = [t for t in timeline if a <= t["t_s"] < b]
-        ready = [t["ready_replicas"] or 0 for t in tl]
+        ready = [int(t["ready_replicas"] or 0) for t in tl]
         rows.append({
             "phase": i, "users": users, "duration_s": round(b - a, 1), "n_requests": len(rs), "n_ok": len(ok),
             "ttft_p50_s": percentile([r["ttft_s"] for r in ok], 50),
             "ttft_p95_s": percentile([r["ttft_s"] for r in ok], 95),
             "latency_p95_s": percentile([r["latency_s"] for r in ok], 95),
-            "throughput_tok_s": sum(r["output_tokens"] for r in ok) / (b - a),
+            "throughput_tok_s": tokens_in_window(records, a, b) / (b - a),
             "ready_replicas_start": ready[0] if ready else None,
             "ready_replicas_end": ready[-1] if ready else None,
             "ready_replica_seconds": sum(ready) * 2,  # 2 s samples -> cost proxy (pod-seconds)
@@ -168,7 +206,8 @@ async def main_async(args) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--label", required=True)
+    ap.add_argument("--label")
+    ap.add_argument("--summarize", help="only rebuild phases.csv for an existing results dir")
     ap.add_argument("--profile", default="1:60,2:60,4:90,8:120,0:120", help="users:seconds,...")
     ap.add_argument("--base-url", default="http://127.0.0.1:8080")
     ap.add_argument("--prom", default="http://127.0.0.1:9091")
@@ -176,7 +215,13 @@ def main() -> None:
     ap.add_argument("--deploy", default="llamacpp")
     ap.add_argument("--hpa", default=None, help="HPA name to record (omit for fixed-replica runs)")
     ap.add_argument("--max-tokens", type=int, default=256)
-    asyncio.run(main_async(ap.parse_args()))
+    args = ap.parse_args()
+    if args.summarize:
+        summarize(Path(args.summarize))
+    elif not args.label:
+        ap.error("--label is required for a run")
+    else:
+        asyncio.run(main_async(args))
 
 
 if __name__ == "__main__":
