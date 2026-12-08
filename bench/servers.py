@@ -40,7 +40,7 @@ def build_command(engine: str, model: str, port: int, extra: dict) -> list[str]:
         if extra.get("quantization"):
             cmd += ["--quantization", extra["quantization"]]
         return cmd + [str(a) for a in extra.get("args", [])]
-    if engine == "ollama":
+    if engine in ("ollama", "external"):  # already running (Ollama daemon, k8s Service): launch nothing
         # Ollama runs as its own daemon; we just talk to it. Nothing to launch.
         return []
     if engine == "mock":

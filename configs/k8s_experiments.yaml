@@ -1,0 +1,30 @@
+# Week 5: benchmark the llama.cpp Deployment running in k3s (CPU, 2 cores + 2 slots per pod).
+# The harness does not launch anything: the server is the k8s Service, forwarded by Lima to localhost:8080.
+# Set the replica count before each run, e.g.:
+#   kubectl -n llm scale deploy/llamacpp --replicas=4 && kubectl -n llm rollout status deploy/llamacpp
+#   python -m bench.run --config configs/k8s_experiments.yaml --only k8s-cpu-4pods
+
+defaults:
+  prompts: prompts/prompts.jsonl
+  max_tokens: 256
+  temperature: 0.0
+  concurrency: [1, 2, 4, 8]
+  requests_per_user: 4
+  min_requests: 8
+
+experiments:
+  - name: k8s-cpu-1pod
+    engine: external
+    model_family: qwen2.5-1.5b
+    precision: 4bit
+    model: qwen2.5-1.5b-instruct-q4_k_m.gguf
+    served_model_name: qwen
+    extra: {base_url: "http://127.0.0.1:8080"}
+
+  - name: k8s-cpu-4pods
+    engine: external
+    model_family: qwen2.5-1.5b
+    precision: 4bit
+    model: qwen2.5-1.5b-instruct-q4_k_m.gguf
+    served_model_name: qwen
+    extra: {base_url: "http://127.0.0.1:8080"}
