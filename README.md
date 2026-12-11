@@ -12,7 +12,7 @@ Benchmark how **serving engine** and **quantization level** affect LLM latency, 
 
 ## Headline results
 
-Qwen2.5-1.5B-Instruct, temperature 0, 256 output tokens, 1-8 concurrent users. Each row links to the files it comes from; the sections below have the full tables and caveats.
+Qwen2.5-1.5B-Instruct, temperature 0, 256 output tokens, 1-8 concurrent users. Each row links to the files it comes from; the sections below have the full tables and caveats. `python scripts/check_claims.py` recomputes all of them from the raw results. Longer story: [the blog post](docs/blog.md).
 
 | Finding | Measured | Evidence |
 |---|---|---|
@@ -253,4 +253,4 @@ Caveats: single runs; a 1.5B model on CPU in a laptop VM; one node, so "scaling"
 - [x] Week 3: Prometheus + Grafana dashboard (native binaries, no Docker), metrics validated against the load generator
 - [x] Week 4: vLLM on a free Kaggle T4: speed + accuracy with the same harness, thermal bias found and fixed
 - [x] Week 5: local Kubernetes (k3s in a Lima VM) with an HPA on in-flight requests, vs CPU HPA and fixed replicas
-- [ ] Week 6: write-up + blog post
+- [x] Week 6: write-up ([blog post](docs/blog.md)), headline results, and `scripts/check_claims.py`, which re-derives every headline number from `results/`
