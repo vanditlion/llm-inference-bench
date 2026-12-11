@@ -10,6 +10,33 @@ Benchmark how **serving engine** and **quantization level** affect LLM latency, 
 | How fast does text stream for one user? | **Decode speed** (tokens/sec per request) |
 | Does compressing the model hurt quality? | **Accuracy** on GSM8K + an MMLU slice, with paired significance tests |
 
+## Headline results
+
+Qwen2.5-1.5B-Instruct, temperature 0, 256 output tokens, 1-8 concurrent users. Each row links to the files it comes from; the sections below have the full tables and caveats.
+
+| Finding | Measured | Evidence |
+|---|---|---|
+| 4-bit is ~2.4x faster per user than 16-bit on an M5 Pro | llama.cpp 83 → 199 tok/s, MLX 78 → 201 tok/s (mean of 4 sweeps) | [Results](#results-qwen25-15b-instruct-on-an-m5-pro-24-gb) |
+| Not all 4-bit is equal: same speed, different accuracy loss | GSM8K vs 16-bit: MLX 4-bit **−12.8 pts (p = 0.0001)**, llama.cpp Q4_K_M −2.4 pts (p = 0.42, n.s.) | [`quality.md`](results/20261202-145101-evals/quality.md) |
+| A server's listen backlog dropped requests under burst load | MLX: 12/1152 requests failed → **0/192** after raising the backlog from 5 to 64 | [run](results/20261202-143413/summary.csv) |
+| Live metrics validated against the client, not trusted blindly | Prometheus request + token counts **exactly equal** to the load generator (192/192); proxy adds ≤ 2 ms to TTFT p50 | [Observability](#observability-prometheus--grafana) |
+| A free 2018 GPU out-serves the laptop under load | vLLM AWQ on a Kaggle T4: **826 tok/s** at 8 users vs 754-780 on the M5 Pro; GPU heat bias found and removed (run-to-run CV 18% → ≤ 1.8%) | [vLLM section](#vllm-on-a-free-gpu-kaggle-t4) |
+| Autoscale LLM serving on queue depth, not CPU | k3s HPA on in-flight requests: same TTFT p50 as 4 always-on pods at 4 users (0.21 s) with **23% fewer pod-seconds**; a CPU HPA scaled up for a single user and was 42 s late under queueing (single runs) | [Kubernetes section](#kubernetes--autoscaling-local-k3s) |
+
+```
+                 prompts.jsonl
+                      |
+   bench.run / bench.k8s_load (async load generator: N users, streaming, TTFT + tok/s per request)
+                      |  OpenAI-compatible /v1/chat/completions
+     +----------------+------------------+---------------------------+
+     |                |                  |                           |
+ llama.cpp (Metal)  MLX (Metal)    vLLM (CUDA, Kaggle T4)    k3s Service -> llama.cpp pods (CPU, 1-4, HPA)
+     |                |                                              |
+  bench.gateway (metrics proxy) -> Prometheus -> Grafana       Prometheus -> prometheus-adapter -> HPA
+                      |
+   bench.evals (GSM8K, MMLU) -> bench.quality_report (accuracy x speed, McNemar tests)
+```
+
 ## Engines and precisions (Apple Silicon)
 
 | Engine | What it is | Precisions tested |
@@ -53,10 +80,14 @@ python -m bench.quality_report latest     # table + chart + McNemar tests -> res
 bench/          loadgen.py · servers.py (start/stop engines) · run.py · report.py · mock_server.py
                 mlx_server.py · evals.py (GSM8K/MMLU) · quality_report.py (accuracy x speed)
                 gateway.py (Prometheus metrics proxy) · observe.py (load + metrics cross-check)
+                k8s_load.py (step load + cluster timeline) · k8s_report.py (replicas/TTFT chart)
 configs/        experiments.yaml (real sweep) · mock.yaml (self-test) · vllm_kaggle.yaml (vLLM on a T4)
                 prometheus.yml · grafana/ (provisioned datasource + dashboard JSON)
+                k8s_experiments.yaml · k8s/ (Lima VM, llama.cpp Deployment, Prometheus + adapter, HPAs)
 scripts/        setup_mac.sh · install_llamacpp.py · download_models.py · kaggle_setup.sh
                 install_observability.sh · run_prometheus.sh · run_grafana.sh · make_dashboard.py
+                install_k8s.sh (Lima + kubectl)
+docs/           charts used in this README
 prompts/        prompts.jsonl (20 mixed prompts: code, reasoning, summarizing, translation)
 engines/        llama.cpp binaries (downloaded, git-ignored)
 models/         GGUF files (downloaded, git-ignored)
